@@ -44,6 +44,41 @@ try {
     const ready = "canvas[data-ready=yes]";
     await p.waitForSelector(ready);
     await shot(m.id + "-web");
+    if (m.id === "voqa-17") {
+      const fit = p.getByRole("button", { name: "Fit model" });
+      const expectZoom = (percent) =>
+        p.waitForFunction(
+          (n) => document.querySelector(".zoom-percent")?.textContent === n + "%",
+          percent,
+        );
+      await expectZoom(100);
+      await p.getByRole("button", { name: "Zoom in" }).click();
+      await expectZoom(125);
+      await p.getByRole("button", { name: "Zoom out" }).click();
+      await expectZoom(100);
+      const canvas = p.locator(ready);
+      const box = await canvas.boundingBox();
+      const x = box.x + box.width * 0.57;
+      const y = box.y + box.height * 0.6;
+      await p.mouse.move(x, y);
+      const before = await p.evaluate(() => scrollY);
+      await p.mouse.wheel(0, -300);
+      await p.waitForFunction(
+        () => parseInt(document.querySelector(".zoom-percent").textContent) > 110,
+      );
+      assert.equal(await p.evaluate(() => scrollY), before);
+      await shot("wheel-zoom");
+      await fit.click();
+      await expectZoom(100);
+      await canvas.dispatchEvent("wheel", {
+        ctrlKey: true, deltaY: -26, clientX: x, clientY: y, cancelable: true,
+      });
+      await p.waitForFunction(
+        () => parseInt(document.querySelector(".zoom-percent").textContent) > 110,
+      );
+      await fit.click();
+      await expectZoom(100);
+    }
     for (let l = 0; l < m.tris.length; l++) {
       await p.getByRole("button", { name: "L" + l, exact: true }).click();
       await p.waitForSelector(ready + '[data-lod="' + l + '"]');
@@ -61,6 +96,33 @@ try {
         .selectOption(m.clips.includes("Walk") ? "Walk" : m.clips[0]);
       await p.waitForTimeout(400);
       await shot("motion");
+      if (m.id === "voqa-17") {
+        const timeline = p.getByLabel("Timeline", { exact: true });
+        for (const frame of [56, 226, 258]) {
+          await timeline.fill(String(+(frame / 340).toFixed(4)));
+          const inFrame = await p.locator(ready).evaluate(async (canvas) => {
+            await new Promise((done) =>
+              requestAnimationFrame(() => requestAnimationFrame(done)),
+            );
+            const copy = document.createElement("canvas");
+            const w = (copy.width = canvas.width);
+            const h = (copy.height = canvas.height);
+            const ctx = copy.getContext("2d");
+            ctx.drawImage(canvas, 0, 0);
+            const pixels = ctx.getImageData(0, 0, w, h).data;
+            let area = 0;
+            for (let i = 3; i < pixels.length; i += 4) {
+              if (pixels[i] === 0) continue;
+              const x = (i >> 2) % w;
+              const y = Math.floor((i >> 2) / w);
+              if (!x || !y || x === w - 1 || y === h - 1) return false;
+              area++;
+            }
+            return area > w * h * 0.05;
+          });
+          assert(inFrame, `Kettle out of frame at sample ${frame}`);
+        }
+      }
     }
     for (const opt of [
       "Clay",
@@ -81,10 +143,23 @@ try {
     await p.keyboard.press("Escape");
     await p.getByLabel("Camera", { exact: true }).selectOption("Orthographic");
     await p.getByRole("button", { name: "Front", exact: true }).click();
+    if (m.id === "voqa-17") {
+      await p.getByRole("button", { name: "Zoom in" }).click();
+      await p.waitForSelector(".zoom-percent:text-is('125%')");
+      await p.getByRole("button", { name: "Fit model" }).click();
+    }
     await p.getByText("Compare LODs").click();
     await p.waitForSelector("section:nth-child(2) canvas[data-ready]");
     await p.waitForSelector("section:first-child canvas[data-ready]");
     await shot("compare-" + m.id);
+    if (m.id === "voqa-17") {
+      await p.getByRole("button", { name: "Zoom in" }).first().click();
+      await p.waitForFunction(() =>
+        [...document.querySelectorAll(".zoom-percent")].every(
+          (x) => x.textContent === "125%",
+        ),
+      );
+    }
     await p.locator("nav a").first().click();
   }
   await p.getByText("Statistics", { exact: true }).click();
@@ -98,6 +173,10 @@ try {
   assert(
     await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
   );
+  await p.getByRole("button", { name: "Zoom in" }).click();
+  await p.waitForSelector(".zoom-percent:text-is('125%')");
+  await p.getByRole("button", { name: "Fit model" }).click();
+  await p.waitForSelector(".zoom-percent:text-is('100%')");
   assert.deepEqual(errors, []);
   console.log("Passed", address);
 } finally {
