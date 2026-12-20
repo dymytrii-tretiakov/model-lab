@@ -39,6 +39,7 @@ export function createViewer(
   get: () => Options,
   onCamera: (c: CameraState) => void,
   onFrame: (progress: number, duration: number, lod: number) => void,
+  onZoom: (percent: number) => void,
   onError: (s: string) => void,
 ) {
   const scene = new T.Scene(),
@@ -69,10 +70,30 @@ export function createViewer(
   const controls = new OrbitControls<
     T.PerspectiveCamera | T.OrthographicCamera
   >(camera, renderer.domElement);
+  controls.enableZoom = true;
+  controls.zoomToCursor = true;
+  controls.zoomSpeed = 1.5;
   controls.minDistance = 0.7;
   controls.maxDistance = 22;
   controls.minZoom = 0.25;
-  controls.maxZoom = 8;
+  controls.maxZoom = 16;
+  function zoom(factor: number) {
+    if (factor > 1) controls.dollyIn(1 / factor);
+    else if (factor > 0 && factor < 1) controls.dollyOut(factor);
+  }
+  // Safari on macOS exposes trackpad pinch as a gesture instead of a wheel.
+  const canvas = renderer.domElement;
+  let gestureScale = 1;
+  function gesture(e: Event) {
+    if (navigator.maxTouchPoints > 0) return;
+    const scale = (e as Event & { scale: number }).scale;
+    if (!Number.isFinite(scale) || scale <= 0) return;
+    e.preventDefault();
+    if (e.type === "gesturechange") zoom(scale / gestureScale);
+    gestureScale = scale;
+  }
+  canvas.addEventListener("gesturestart", gesture, { passive: false });
+  canvas.addEventListener("gesturechange", gesture, { passive: false });
   const state = () => ({
     pos: camera.position.toArray(),
     target: controls.target.toArray(),
@@ -81,7 +102,8 @@ export function createViewer(
   let applying = false,
     disposed = false,
     dirty = true,
-    home = 4;
+    home = 4,
+    lastPercent = 0;
   controls.addEventListener("change", () => {
     dirty = true;
     if (!applying) onCamera(state());
@@ -223,8 +245,20 @@ export function createViewer(
         pivot.add(model);
         pivot.rotation.y = (m.front * Math.PI) / 180;
         pivot.updateMatrixWorld(true);
-        const bounds = new T.Box3().setFromObject(pivot, true),
-          size = bounds.getSize(new T.Vector3()),
+        const bounds = new T.Box3().setFromObject(pivot, true);
+        // Optional scene bounds include the full motion in glTF coordinates.
+        const motion = model.userData.motionBounds;
+        if (Array.isArray(motion) && motion.length === 2) {
+          const sweep = new T.Box3(
+            new T.Vector3().fromArray(motion[0]),
+            new T.Vector3().fromArray(motion[1]),
+          ).applyMatrix4(model.matrixWorld);
+          // Leave room below the moving object for the camera toolbar.
+          const height = sweep.max.y - sweep.min.y;
+          sweep.min.y -= height * 0.11;
+          bounds.union(sweep.expandByScalar(height * 0.05));
+        }
+        const size = bounds.getSize(new T.Vector3()),
           center = bounds.getCenter(new T.Vector3());
         const scale = 2 / Math.max(size.x, size.y, size.z);
         pivot.scale.setScalar(scale);
@@ -288,6 +322,11 @@ export function createViewer(
       camera === ortho
         ? 1 / ortho.zoom
         : camera.position.distanceTo(controls.target) / home;
+    const percent = Math.round(100 / ratio);
+    if (percent !== lastPercent) {
+      onZoom(percent);
+      lastPercent = percent;
+    }
     const level =
       o.lod < 0
         ? Math.min(
@@ -371,6 +410,7 @@ export function createViewer(
   raf = requestAnimationFrame(tick);
   return {
     view,
+    zoom,
     sync,
     state,
     flat(mode: string) {
@@ -388,6 +428,8 @@ export function createViewer(
       disposed = true;
       cancelAnimationFrame(raf);
       observer.disconnect();
+      canvas.removeEventListener("gesturestart", gesture);
+      canvas.removeEventListener("gesturechange", gesture);
       controls.dispose();
       mixer?.stopAllAction();
       for (const p of parts) p.obj.material = p.mat;

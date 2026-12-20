@@ -10,6 +10,8 @@ import {
   Move3d,
   Download,
   Maximize,
+  Minus,
+  Plus,
   Link2,
   ChevronLeft,
   Copy,
@@ -46,6 +48,11 @@ const maps = [
   "Metallic",
 ];
 const modes = ["Material", "Clay", "Wireframe", "Normals", "MatCap", ...maps];
+const clipLabels: Record<string, string> = {
+  Demonstration: "Full cycle",
+  RemoveFilter: "Filter out",
+  InsertFilter: "Filter in",
+};
 const label = (s: string) => s.replace(/([a-z])([A-Z])/g, "$1 $2");
 type API = ReturnType<typeof createViewer>;
 function Gallery() {
@@ -397,6 +404,7 @@ function Panel({
     live = useRef({ o, sync, motion }),
     [error, fail] = useState(""),
     [frame, set] = useState({ time: 0, d: 0, lod: 0 }),
+    [percent, setPercent] = useState(100),
     [ready, load] = useState(false);
   live.current = { o, sync, motion };
   const other = () => refs.current[1 - i];
@@ -420,6 +428,7 @@ function Panel({
           )
             other()?.seek(time);
         },
+        setPercent,
         fail,
       );
       refs.current[i] = v;
@@ -448,8 +457,33 @@ function Panel({
           {!ready && <strong>{error || "Loading geometry…"}</strong>}
           <div className="float">
             <small>
-              LOD {frame.lod} · {fmt(m.tris[frame.lod])} TRIS
+              LOD {frame.lod}
+              <span className="triangle-count"> · {fmt(m.tris[frame.lod])} TRIS</span>
             </small>
+            <div className="zoom" role="group" aria-label="Zoom">
+              <button
+                title="Zoom out"
+                aria-label="Zoom out"
+                onClick={() => refs.current[i]?.zoom(0.8)}
+              >
+                <Minus />
+              </button>
+              <button
+                className="zoom-percent"
+                title="Fit model · Scroll or pinch over a detail to zoom"
+                aria-label="Fit model"
+                onClick={() => view("Orbit")}
+              >
+                {percent}%
+              </button>
+              <button
+                title="Zoom in"
+                aria-label="Zoom in"
+                onClick={() => refs.current[i]?.zoom(1.25)}
+              >
+                <Plus />
+              </button>
+            </div>
             <button
               title="Fullscreen"
               onClick={() =>
@@ -494,7 +528,7 @@ function Panel({
             >
               {m.clips.map((c) => (
                 <option value={c} key={c}>
-                  {label(c)}
+                  {clipLabels[c] ?? label(c)}
                 </option>
               ))}
             </select>

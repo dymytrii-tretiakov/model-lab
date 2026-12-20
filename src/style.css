@@ -318,6 +318,7 @@ footer {
   gap: 28px;
 }
 .stage {
+  container-type: inline-size;
   height: clamp(450px, 63svh, 780px);
 }
 .stage:fullscreen {
@@ -353,6 +354,35 @@ footer {
   pointer-events: auto;
   background: #ffffffcf;
   border: none;
+}
+.zoom {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  background: #ffffffdf;
+  border-radius: 9px;
+}
+.zoom button {
+  height: 34px;
+  background: transparent;
+  padding: 0 9px;
+  justify-content: center;
+}
+.zoom .zoom-percent {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  min-width: 46px;
+  padding: 0 3px;
+}
+.zoom button:hover,
+.zoom button:focus-visible {
+  background: #30312f;
+  color: white;
+}
+@container (max-width: 365px) {
+  .triangle-count {
+    display: none;
+  }
 }
 .cameras {
   top: auto;
