@@ -1,0 +1,408 @@
+import * as T from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import catalog from "./catalog.json";
+
+export type Model = (typeof catalog)[number];
+export type CameraState = { pos: number[]; target: number[]; zoom: number };
+export type Options = {
+  mode: string;
+  light: string;
+  lod: number;
+  clip: string;
+  speed: number;
+  playing: boolean;
+  bones: boolean;
+  explode: number;
+  spin: boolean;
+  ortho: boolean;
+};
+export const base = (m: Model) =>
+  import.meta.env.BASE_URL + "models/" + m.id + "/";
+export const initial = (m: Model): Options => ({
+  mode: "Material",
+  light: "Studio",
+  lod: 0,
+  clip: m.clips.includes("Idle") ? "Idle" : m.clips[0] || "",
+  speed: 1,
+  playing: false,
+  bones: false,
+  explode: 0,
+  spin: false,
+  ortho: false,
+});
+export function createViewer(
+  el: HTMLDivElement,
+  m: Model,
+  get: () => Options,
+  onCamera: (c: CameraState) => void,
+  onFrame: (progress: number, duration: number, lod: number) => void,
+  onError: (s: string) => void,
+) {
+  const scene = new T.Scene(),
+    renderer = new T.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      preserveDrawingBuffer: true,
+    });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.toneMapping = T.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = m.bones ? 0.69 : 0.89;
+  el.appendChild(renderer.domElement);
+  const pm = new T.PMREMGenerator(renderer),
+    room = new RoomEnvironment(),
+    env = pm.fromScene(room, 0.04);
+  scene.environment = env.texture;
+  room.dispose();
+  pm.dispose();
+  const key = new T.DirectionalLight(0xffffff, 2.2),
+    fill = new T.HemisphereLight(0xffffff, 0x918b85, 1);
+  key.position.set(4, 6, -3);
+  scene.add(key, fill);
+  const pivot = new T.Group();
+  scene.add(pivot);
+  const persp = new T.PerspectiveCamera(34, 1, 0.01, 100),
+    ortho = new T.OrthographicCamera(-1, 1, 1, -1, 0.01, 100);
+  let camera: T.PerspectiveCamera | T.OrthographicCamera = persp;
+  const controls = new OrbitControls<
+    T.PerspectiveCamera | T.OrthographicCamera
+  >(camera, renderer.domElement);
+  controls.minDistance = 0.7;
+  controls.maxDistance = 22;
+  controls.minZoom = 0.25;
+  controls.maxZoom = 8;
+  const state = () => ({
+    pos: camera.position.toArray(),
+    target: controls.target.toArray(),
+    zoom: camera.zoom,
+  });
+  let applying = false,
+    disposed = false,
+    dirty = true,
+    home = 4;
+  controls.addEventListener("change", () => {
+    dirty = true;
+    if (!applying) onCamera(state());
+  });
+  function sync(c: CameraState) {
+    applying = true;
+    camera.position.fromArray(c.pos);
+    controls.target.fromArray(c.target);
+    camera.zoom = c.zoom;
+    camera.updateProjectionMatrix();
+    controls.update();
+    dirty = true;
+    applying = false;
+  }
+  function view(name = "Orbit") {
+    const dir: Record<string, number[]> = {
+      Front: [0, 0, 1],
+      Rear: [0, 0, -1],
+      Side: [1, 0, 0],
+      Top: [0, 1, 0.0001],
+      Orbit: [1.12, 0.41, 0.82],
+    };
+    const vec = new T.Vector3().fromArray(dir[name]).setLength(home);
+    sync({ pos: vec.toArray(), target: [0, 0, 0], zoom: 1 });
+  }
+  function resize() {
+    const w = Math.max(1, el.clientWidth),
+      h = Math.max(1, el.clientHeight),
+      aspect = w / h;
+    renderer.setSize(w, h);
+    persp.aspect = aspect;
+    persp.updateProjectionMatrix();
+    const span = Math.max(m.bones ? 1.07 : 0.97, 1.32 / aspect);
+    home = span / Math.tan((17 * Math.PI) / 180);
+    Object.assign(ortho, {
+      left: -span * aspect,
+      right: span * aspect,
+      top: span,
+      bottom: -span,
+    });
+    ortho.updateProjectionMatrix();
+    dirty = true;
+  }
+  const observer = new ResizeObserver(resize);
+  observer.observe(el);
+  resize();
+  view();
+  const matcap = document.createElement("canvas");
+  matcap.width = matcap.height = 128;
+  const ctx = matcap.getContext("2d")!,
+    grad = ctx.createRadialGradient(40, 32, 1, 64, 64, 78);
+  ["#ffffff", "#c2cdd6", "#495c73", "#17202d", "#aabacc"].forEach((c, i) =>
+    grad.addColorStop(i / 4, c),
+  );
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new T.CanvasTexture(matcap);
+  tex.colorSpace = T.SRGBColorSpace;
+  const modes: Record<string, T.Material> = {
+    Clay: new T.MeshStandardMaterial({ color: 0xbeb9af, roughness: 0.8 }),
+    Wireframe: new T.MeshBasicMaterial({ color: 0x2d4354, wireframe: true }),
+    Normals: new T.MeshNormalMaterial(),
+    MatCap: new T.MeshMatcapMaterial({ matcap: tex }),
+  };
+  type Part = {
+    obj: T.Mesh;
+    lod: number;
+    mat: T.Material | T.Material[];
+    origin: T.Vector3;
+    dir: T.Vector3;
+  };
+  const parts: Part[] = [];
+  const maps: Record<string, T.MeshBasicMaterial> = {};
+  function atlas(mode: string) {
+    if (maps[mode]) return maps[mode];
+    const materials = parts.flatMap((p) =>
+      [p.mat].flat(),
+    ) as T.MeshStandardMaterial[];
+    const mat = materials.find((x) => x.map);
+    const source =
+      mode === "Base color"
+        ? mat?.map
+        : mode === "Normal map"
+          ? mat?.normalMap
+          : mat?.roughnessMap;
+    if (!source) return;
+    const image = source.image as HTMLImageElement;
+    const flat = document.createElement("canvas");
+    flat.width = image.width;
+    flat.height = image.height;
+    const c = flat.getContext("2d")!;
+    c.drawImage(image, 0, 0);
+    const channel = ["Occlusion", "Roughness", "Metallic"].indexOf(mode);
+    if (channel >= 0) {
+      const data = c.getImageData(0, 0, flat.width, flat.height),
+        d = data.data;
+      for (let i = 0; i < d.length; i += 4)
+        d[i] = d[i + 1] = d[i + 2] = d[i + channel];
+      c.putImageData(data, 0, 0);
+    }
+    const map = new T.CanvasTexture(flat);
+    map.flipY = false;
+    map.colorSpace = T.SRGBColorSpace;
+    return (maps[mode] = new T.MeshBasicMaterial({ map, toneMapped: false }));
+  }
+  const untextured = new T.MeshBasicMaterial({ color: 0xaaaaaa });
+
+  let helper: T.SkeletonHelper | undefined,
+    mixer: T.AnimationMixer | undefined,
+    action: T.AnimationAction | undefined,
+    clips: T.AnimationClip[] = [];
+  let prev = "",
+    last = performance.now(),
+    raf = 0,
+    loaded = false,
+    actual = 0,
+    report = 0;
+  const release = (root: T.Object3D) =>
+    root.traverse((o) => {
+      if (o instanceof T.Mesh) {
+        o.geometry.dispose();
+        for (const mat of [o.material].flat()) {
+          for (const x of Object.values(mat))
+            if (x instanceof T.Texture) x.dispose();
+          mat.dispose();
+        }
+        if (o instanceof T.SkinnedMesh) o.skeleton.dispose();
+      }
+    });
+  new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(
+    base(m) + "model.glb",
+    (g) => {
+      if (disposed) {
+        release(g.scene);
+        return;
+      }
+      try {
+        const model = g.scene;
+        pivot.add(model);
+        pivot.rotation.y = (m.front * Math.PI) / 180;
+        pivot.updateMatrixWorld(true);
+        const bounds = new T.Box3().setFromObject(pivot, true),
+          size = bounds.getSize(new T.Vector3()),
+          center = bounds.getCenter(new T.Vector3());
+        const scale = 2 / Math.max(size.x, size.y, size.z);
+        pivot.scale.setScalar(scale);
+        pivot.position.copy(center).multiplyScalar(-scale);
+        model.traverse((obj) => {
+          if (!(obj instanceof T.Mesh)) return;
+          const name =
+            obj.name.match(/_LOD(\d+)/) || obj.parent?.name.match(/_LOD(\d+)/);
+          if (!name) throw Error("Missing LOD label");
+          const dir = new T.Box3()
+            .setFromObject(obj, true)
+            .getCenter(new T.Vector3())
+            .sub(center);
+          dir.applyAxisAngle(new T.Vector3(0, 1, 0), -pivot.rotation.y);
+          parts.push({
+            obj,
+            lod: +name[1],
+            mat: obj.material,
+            origin: obj.position.clone(),
+            dir,
+          });
+        });
+        if (m.bones) {
+          helper = new T.SkeletonHelper(model);
+          scene.add(helper);
+          helper.visible = false;
+          for (const mat of [helper.material].flat()) {
+            mat.depthTest = false;
+            mat.transparent = true;
+          }
+          helper.renderOrder = 10;
+        }
+        clips = g.animations;
+        mixer = new T.AnimationMixer(model);
+        loaded = true;
+        prev = "";
+        dirty = true;
+        view();
+      } catch (e) {
+        onError(String(e));
+      }
+    },
+    undefined,
+    () => onError("Could not load the model. Reload to try again."),
+  );
+  function tick(now: number) {
+    raf = requestAnimationFrame(tick);
+    const o = get(),
+      dt = Math.min((now - last) / 1000, 0.08);
+    last = now;
+    if (!loaded) return;
+    if (o.ortho !== (camera === ortho)) {
+      const c = state();
+      camera = o.ortho ? ortho : persp;
+      controls.object = camera;
+      sync({ ...c, zoom: 1 });
+    }
+    controls.autoRotate = o.spin;
+    controls.update(dt);
+    const ratio =
+      camera === ortho
+        ? 1 / ortho.zoom
+        : camera.position.distanceTo(controls.target) / home;
+    const level =
+      o.lod < 0
+        ? Math.min(
+            m.tris.length - 1,
+            Math.max(0, Math.floor(Math.log2(Math.max(1, ratio) * 1.35))),
+          )
+        : o.lod;
+    const signature = [o.mode, o.light, level, o.clip, o.bones, o.explode].join(
+      "|",
+    );
+    if (signature !== prev) {
+      prev = signature;
+      actual = level;
+      dirty = true;
+      for (const p of parts) {
+        p.obj.visible = p.lod === level;
+        if (
+          [
+            "Base color",
+            "Normal map",
+            "ORM",
+            "Occlusion",
+            "Roughness",
+            "Metallic",
+          ].includes(o.mode)
+        ) {
+          const channel = (x: T.Material) =>
+            (x as T.MeshStandardMaterial).map
+              ? (atlas(o.mode) ?? x)
+              : untextured;
+          p.obj.material = Array.isArray(p.mat)
+            ? p.mat.map(channel)
+            : channel(p.mat);
+        } else p.obj.material = modes[o.mode] ?? p.mat;
+        p.obj.position.copy(p.origin).addScaledVector(p.dir, o.explode);
+      }
+      if (helper) helper.visible = o.bones;
+      key.color.set(
+        o.light === "Sunset"
+          ? 0xffab70
+          : o.light === "Daylight"
+            ? 0xe1efff
+            : 0xffffff,
+      );
+      key.position.set(
+        o.light === "Sunset" ? -4 : 4,
+        o.light === "Sunset" ? 2 : 6,
+        -3,
+      );
+      key.intensity = o.light === "Studio" ? 2 : 3.2;
+      scene.environmentIntensity = o.light === "Sunset" ? 0.55 : 1;
+      if (action?.getClip().name !== o.clip) {
+        action?.stop();
+        action = undefined;
+        const clip = clips.find((c) => c.name === o.clip);
+        if (clip) {
+          action = mixer!.clipAction(clip);
+          action.reset().play();
+          mixer!.update(0);
+        }
+      }
+      report = -1;
+    }
+    if (action && o.playing) {
+      mixer!.update(dt * o.speed);
+      dirty = true;
+    }
+    if (dirty) {
+      renderer.render(scene, camera);
+      dirty = false;
+      renderer.domElement.dataset.ready = "yes";
+      renderer.domElement.dataset.clip = action?.getClip().name ?? "";
+      renderer.domElement.dataset.lod = String(level);
+    }
+    if (report < 0 || (now - report > 100 && action && o.playing)) {
+      report = now;
+      const d = action?.getClip().duration || 0;
+      onFrame(d ? action!.time / d : 0, d, actual);
+    }
+  }
+  raf = requestAnimationFrame(tick);
+  return {
+    view,
+    sync,
+    state,
+    flat(mode: string) {
+      return (atlas(mode)?.map?.image as HTMLCanvasElement)?.toDataURL();
+    },
+    seek(t: number) {
+      if (action) {
+        action.time = t * action.getClip().duration;
+        mixer!.update(0);
+        dirty = true;
+        report = -1;
+      }
+    },
+    dispose() {
+      disposed = true;
+      cancelAnimationFrame(raf);
+      observer.disconnect();
+      controls.dispose();
+      mixer?.stopAllAction();
+      for (const p of parts) p.obj.material = p.mat;
+      release(pivot);
+      helper?.dispose();
+      Object.values(modes).forEach((x) => x.dispose());
+      untextured.dispose();
+      Object.values(maps).forEach((x) => {
+        x.map?.dispose();
+        x.dispose();
+      });
+      tex.dispose();
+      env.dispose();
+      renderer.dispose();
+      renderer.domElement.remove();
+    },
+  };
+}
