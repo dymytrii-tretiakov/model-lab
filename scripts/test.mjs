@@ -37,10 +37,17 @@ try {
   await p.goto(address);
   await p.waitForSelector(".card");
   assert.equal(await p.locator(".card").count(), catalog.length);
+  const waitForArt = async () => {
+    const images = p.locator(".card .art img");
+    assert.equal(await images.count(), await p.locator(".card").count());
+    await images.evaluateAll((items) => Promise.all(items.map((img) => img.decode())));
+  };
+  await waitForArt();
   await shot("gallery");
   const studies = catalog.filter(m => m.format === "clay-study");
   await p.getByRole("button", {name:"Anatomy", exact:true}).click();
   await p.waitForFunction(n => document.querySelectorAll(".card").length === n, studies.length);
+  await waitForArt();
   await shot("anatomy");
   await p.getByRole("button", {name:/All models/}).click();
   await p.waitForFunction(n => document.querySelectorAll(".card").length === n, catalog.length);
