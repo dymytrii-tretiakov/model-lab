@@ -130,7 +130,7 @@ function Gallery() {
                   {!!m.clips.length && (
                     <span>
                       <Play />
-                      {m.clips.length} clips
+                      {m.clips.length} {m.clips.length === 1 ? "clip" : "clips"}
                     </span>
                   )}
                 </div>
@@ -584,9 +584,10 @@ function Panel({
             <h1>{m.name}</h1>
             <div className="specs">
               {m.tris.length} LODs ·{" "}
-              {m.bones
-                ? m.bones + " bones · " + m.clips.length + " clips"
-                : "Static mesh"}
+              {m.bones ? m.bones + (m.bones === 1 ? " bone" : " bones") + " · " : ""}
+              {m.clips.length
+                ? m.clips.length + (m.clips.length === 1 ? " clip" : " clips")
+                : m.bones ? "Rigged mesh" : "Static mesh"}
             </div>
           </>
         )}
@@ -722,7 +723,7 @@ function App() {
                   </div>
                 ))}
                 <div>
-                  <Clapperboard /> {x.clips.length} clips · {mb(x)}
+                  <Clapperboard /> {x.clips.length} {x.clips.length === 1 ? "clip" : "clips"} · {mb(x)}
                 </div>
               </a>
             ))}
