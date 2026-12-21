@@ -43,6 +43,29 @@ try {
     await p.locator('a.card[href="#/' + m.id + '"]').click();
     const ready = "canvas[data-ready=yes]";
     await p.waitForSelector(ready);
+    const specs = await p.locator(".specs").textContent();
+    if (m.clips.length) {
+      assert(!specs.includes("Static mesh"), m.id);
+      assert(specs.endsWith(m.clips.length + (m.clips.length === 1 ? " clip" : " clips")), m.id);
+    }
+    const fit = await p.locator(ready).evaluate(async (canvas) => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const copy = document.createElement("canvas");
+      const w = copy.width = canvas.width, h = copy.height = canvas.height;
+      const ctx = copy.getContext("2d");
+      ctx.drawImage(canvas, 0, 0);
+      const data = ctx.getImageData(0, 0, w, h).data;
+      let x0 = w, x1 = 0, y0 = h, y1 = 0;
+      for (let i = 3; i < data.length; i += 4) {
+        // Ignore contact shadows and antialias fringes.
+        if (data[i] < 96) continue;
+        const x = (i >> 2) % w, y = Math.floor((i >> 2) / w);
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+        y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      }
+      return x0 < x1 && y0 < y1 && x0 > 0 && y0 > 0 && x1 < w - 1 && y1 < h - 1;
+    });
+    assert(fit, m.id + " has an empty or clipped initial view");
     await shot(m.id + "-web");
     if (m.id === "voqa-17") {
       const fit = p.getByRole("button", { name: "Fit model" });

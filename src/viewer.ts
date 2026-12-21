@@ -273,7 +273,32 @@ export function createViewer(
         }
         const size = bounds.getSize(new T.Vector3()),
           center = bounds.getCenter(new T.Vector3());
-        const scale = 2 / Math.max(size.x, size.y, size.z);
+        let scale = 2 / Math.max(size.x, size.y, size.z);
+        // Reserve clearance for the camera toolbar in the initial perspective.
+        // Thin diagonals need the actual vertices rather than the empty corners
+        // of their bounding boxes. Keep any authored motion envelope.
+        if (!Array.isArray(previewTarget)) {
+          const forward = new T.Vector3().fromArray(orbit).normalize();
+          const right = new T.Vector3().crossVectors(camera.up, forward).normalize();
+          const up = new T.Vector3().crossVectors(forward, right).normalize();
+          const tan = Math.tan((persp.fov * Math.PI) / 360);
+          const point = new T.Vector3();
+          let required = 0;
+          model.traverse((obj) => {
+            if (!(obj instanceof T.Mesh)) return;
+            const count = obj.geometry.attributes.position.count;
+            for (let i = 0; i < count; i++) {
+              obj.getVertexPosition(i, point).applyMatrix4(obj.matrixWorld).sub(center);
+              const depth = point.dot(forward) * tan;
+              const y = point.dot(up);
+              required = Math.max(required,
+                (depth + Math.abs(point.dot(right)) / 0.9) / 1.32,
+                (depth + Math.abs(y) / (y < 0 ? 0.72 : 0.87)) / (m.bones ? 1.07 : 0.97),
+              );
+            }
+          });
+          if (required > 0) scale = Math.min(scale, 1 / required);
+        }
         pivot.scale.setScalar(scale);
         pivot.position.copy(center).multiplyScalar(-scale);
         if (
