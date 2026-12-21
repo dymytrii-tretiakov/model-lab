@@ -6,6 +6,7 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import catalog from "./catalog.json";
 
 export type Model = (typeof catalog)[number];
+export const study = (m: Model) => "format" in m && m.format === "clay-study";
 export type CameraState = { pos: number[]; target: number[]; zoom: number };
 export type Options = {
   mode: string;
@@ -50,7 +51,7 @@ export function createViewer(
     });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.toneMapping = T.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = m.bones ? 0.69 : 0.89;
+  renderer.toneMappingExposure = study(m) ? 0.66 : m.bones ? 0.69 : 0.89;
   el.appendChild(renderer.domElement);
   const pm = new T.PMREMGenerator(renderer),
     room = new RoomEnvironment(),
@@ -449,6 +450,13 @@ export function createViewer(
       }
       key.intensity = o.light === "Studio" ? 2 : 3.2;
       scene.environmentIntensity = o.light === "Sunset" ? 0.55 : 1;
+      if (study(m)) {
+        // Side lighting keeps the recesses legible on the untextured clay.
+        key.position.set(o.light === "Sunset" ? 5 : -4, 5, 3);
+        key.intensity = o.light === "Studio" ? 3.1 : 4;
+        fill.intensity = .35;
+        scene.environmentIntensity *= .36;
+      }
       if (action?.getClip().name !== o.clip) {
         action?.stop();
         action = undefined;

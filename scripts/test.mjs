@@ -25,7 +25,7 @@ try {
       console.log(errors.at(-1));
     }
   });
-  p.setDefaultTimeout(12000);
+  p.setDefaultTimeout(process.env.SITE ? 60000 : 12000);
   const shot = async (name) => {
     if (process.env.SHOTS)
       await p.screenshot({
@@ -38,6 +38,12 @@ try {
   await p.waitForSelector(".card");
   assert.equal(await p.locator(".card").count(), catalog.length);
   await shot("gallery");
+  const studies = catalog.filter(m => m.format === "clay-study");
+  await p.getByRole("button", {name:"Anatomy", exact:true}).click();
+  await p.waitForFunction(n => document.querySelectorAll(".card").length === n, studies.length);
+  await shot("anatomy");
+  await p.getByRole("button", {name:/All models/}).click();
+  await p.waitForFunction(n => document.querySelectorAll(".card").length === n, catalog.length);
 
   for (const m of catalog) {
     await p.locator('a.card[href="#/' + m.id + '"]').click();
@@ -102,21 +108,44 @@ try {
       await fit.click();
       await expectZoom(100);
     }
-    for (let l = 0; l < m.tris.length; l++) {
+    const study = m.format === "clay-study";
+    if (study) {
+      assert.equal(await p.locator(".levels, a[href$='.zip']").count(), 0);
+      assert.equal(await p.locator("a[download][href$='.glb']").count(), 1);
+      assert.equal(await p.getByLabel("Surface", {exact:true}).locator("option").count(),5);
+    }
+    for (let l = 0; !study && l < m.tris.length; l++) {
       await p.getByRole("button", { name: "L" + l, exact: true }).click();
       await p.waitForSelector(ready + '[data-lod="' + l + '"]');
     }
-    await p.getByText("L0", { exact: true }).click();
+    if (!study) await p.getByText("L0", { exact: true }).click();
+    const selectClip = async clip => study
+      ? p.getByRole("group",{name:"Form",exact:true}).getByRole("button",{name:clip,exact:true}).click()
+      : p.getByLabel("Animation",{exact:true}).selectOption(clip);
+    const renders = new Set();
     for (const clip of m.clips) {
-      await p.getByLabel("Animation", { exact: true }).selectOption(clip);
+      await selectClip(clip);
       await p.waitForSelector(ready + '[data-clip="' + clip + '"]');
+      if (study) {
+        renders.add(await p.locator(ready).evaluate((canvas) => {
+          const copy = document.createElement("canvas");
+          copy.width = 256;
+          copy.height = 160;
+          copy.getContext("2d").drawImage(canvas, 0, 0, 256, 160);
+          return copy.toDataURL();
+        }));
+      }
     }
+    if (study) assert.equal(renders.size, m.clips.length, "Repeated form on " + m.id);
     console.log(m.id, m.tris.length + " LODs", m.clips.length + " clips");
     if (m.clips.length) {
-      await p.getByLabel("Animation", { exact: true }).selectOption(m.clips[0]);
-      await p
-        .getByLabel("Animation", { exact: true })
-        .selectOption(m.clips.includes("Walk") ? "Walk" : m.clips[0]);
+      await selectClip(m.clips[0]);
+      await selectClip(m.clips.includes("Walk") ? "Walk" : m.clips[0]);
+      if (study) {
+        await p.getByTitle("Play",{exact:true}).click();
+        await p.waitForFunction(() => +document.querySelector(".player input").value > .04);
+        await p.getByTitle("Pause",{exact:true}).click();
+      }
       await p.waitForTimeout(400);
       await shot("motion");
       if (m.id === "voqa-krv-4827") {
@@ -188,7 +217,7 @@ try {
         }
       }
     }
-    for (const opt of [
+    for (const opt of (study ? ["Clay","Wireframe","MatCap","Normals","Material"] : [
       "Clay",
       "Wireframe",
       "MatCap",
@@ -199,12 +228,14 @@ try {
       "Occlusion",
       "Roughness",
       "Metallic",
-    ]) {
+    ])) {
       await p.getByLabel("Surface").selectOption(opt);
     }
-    await p.getByText("Open flat map").click();
-    await p.waitForSelector("dialog[open] img");
-    await p.keyboard.press("Escape");
+    if (!study) {
+      await p.getByText("Open flat map").click();
+      await p.waitForSelector("dialog[open] img");
+      await p.keyboard.press("Escape");
+    }
     await p.getByLabel("Camera", { exact: true }).selectOption("Orthographic");
     await p.getByRole("button", { name: "Front", exact: true }).click();
     if (m.id === "voqa-17") {
@@ -212,10 +243,26 @@ try {
       await p.waitForSelector(".zoom-percent:text-is('125%')");
       await p.getByRole("button", { name: "Fit model" }).click();
     }
-    await p.getByText("Compare LODs").click();
+    await p.getByText(study ? "Compare forms" : "Compare LODs").click();
     await p.waitForSelector("section:nth-child(2) canvas[data-ready]");
     await p.waitForSelector("section:first-child canvas[data-ready]");
     await shot("compare-" + m.id);
+    if (study) {
+      const forms = p.getByRole("group",{name:"Form",exact:true});
+      const current = forms.locator('[aria-pressed=true]');
+      assert.equal(await current.first().textContent(),m.clips[0]);
+      assert.equal(await current.last().textContent(),m.clips[1]);
+      await forms.last().getByRole("button",{name:m.clips.at(-1),exact:true}).click();
+      await p.waitForSelector("section:nth-child(2) canvas[data-clip='"+m.clips.at(-1)+"']");
+      assert.equal(await current.first().textContent(),m.clips[0]);
+      await p.getByLabel("Timeline", { exact: true }).first().fill("0.5");
+      await p.waitForFunction(() =>
+        [...document.querySelectorAll(".player input")].every(x => Math.abs(+x.value - .5) < .001)
+      );
+      await shot(m.id + "-pull");
+      await p.getByTitle("Play",{exact:true}).first().click();
+      await p.waitForFunction(() => [...document.querySelectorAll(".player input")].every(x=>Math.abs(+x.value-.5)>.03));
+    }
     if (m.id === "voqa-17") {
       await p.getByRole("button", { name: "Zoom in" }).first().click();
       await p.waitForFunction(() =>
@@ -231,6 +278,21 @@ try {
   await p.locator("nav a").first().click();
   await p.setViewportSize({ width: 390, height: 844 });
   await shot("mobile");
+  for (const m of studies) {
+    await p.locator('a.card[href="#/' + m.id + '"]').click();
+    await p.waitForSelector("canvas[data-ready=yes]");
+    const form = p.getByRole("group", { name: "Form", exact: true });
+    const last = m.clips.at(-1);
+    await form.getByRole("button", { name: last, exact: true }).click();
+    await p.waitForSelector('canvas[data-clip="' + last + '"]');
+    assert.equal(await form.locator("[aria-pressed=true]").textContent(), last);
+    assert(
+      await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      "Mobile form controls overflow on " + m.id,
+    );
+    await shot(m.id + "-phone");
+    await p.locator("nav a").first().click();
+  }
   await p.locator(".card").last().click();
   await p.waitForSelector("canvas[data-ready]");
   await shot("phone");

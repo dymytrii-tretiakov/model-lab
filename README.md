@@ -8,7 +8,13 @@
 
 Software is MIT. Models, textures, animations and previews are [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). For noncommercial reuse, credit Dymytrii Tretiakov, include the gallery and license links, retain existing notices and describe any changes. Each model page includes a copyable credit.
 
-## Publish an approved model
+## Clay studies
+
+Open [Anatomy](https://dymytrii-tretiakov.github.io/model-lab/#/category/anatomy) to try a form and play its motion. **Compare forms** keeps each selection independent while linking the cameras, lighting and playback. The GLB download includes all named forms of that study.
+
+For an approved clay study, use `format: "clay-study"` and category `Anatomy` in model.json. Publish only that metadata, preview.webp and a self-contained model.glb under the existing model license. Include a single evaluated surface with a named weight animation for each form. Keep construction layers, references and source scenes private. Reopen the GLB, compare each shape at rest and under load, then run the gallery checks below.
+
+## Publish an approved game model
 
 1. Confirm the asset and every included file are cleared for public redistribution under CC BY-NC 4.0. Exclude source scenes, reference images, local paths and working notes.
 2. Add a lowercase slug folder under public/models. Use model.json for name, category, description, front rotation in degrees and background color. Add a transparent preview.webp and a ZIP named after the slug containing only the approved game FBX files, textures and license.

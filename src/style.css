@@ -434,6 +434,23 @@ aside input {
   justify-content: center;
   padding: 7px;
 }
+.study-forms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 15px 0;
+  border-block: 1px solid var(--line);
+}
+.study-forms small { flex-basis: 100%; margin-bottom: 4px; }
+.study-forms button {
+  flex: 1 1 84px;
+  justify-content: center;
+  padding: 7px 6px;
+}
+.single .study-forms button { flex-basis: 44%; }
+.single .study-forms:has(button:nth-of-type(5)) button { flex-basis: 29%; }
+.study-forms button[aria-pressed="true"] { background: #292a27; color: white; }
+.motion-name { font-size: 13px; color: #555852; }
 .player {
   margin-top: 12px;
 }

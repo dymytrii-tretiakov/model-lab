@@ -28,6 +28,7 @@ import models from "./catalog.json";
 import {
   base,
   createViewer,
+  study,
   initial,
   type Model,
   type Options,
@@ -39,6 +40,7 @@ const fmt = (n: number) => n.toLocaleString("en-US");
 const mb = (m: Model) => (m.bytes / 1e6).toFixed(1) + " MB";
 const url = (m: Model) => base(m) + "model.glb";
 const link = (m: Model) => "#/" + m.id;
+const detail = (m: Model) => study(m) ? "Clay study" : m.tris.length + " LODs";
 const maps = [
   "Base color",
   "Normal map",
@@ -55,9 +57,9 @@ const clipLabels: Record<string, string> = {
 };
 const label = (s: string) => s.replace(/([a-z])([A-Z])/g, "$1 $2");
 type API = ReturnType<typeof createViewer>;
-function Gallery() {
-  const [filter, set] = useState("All models"),
-    [rows, layout] = useState(false);
+function Gallery({ category }: { category: string }) {
+  const [rows, layout] = useState(false);
+  const filter = models.find(m => encodeURIComponent(m.category.toLowerCase()) === category)?.category ?? "All models";
   return (
     <>
       <div className="title">
@@ -79,7 +81,7 @@ function Gallery() {
               <button
                 key={f}
                 aria-pressed={f === filter}
-                onClick={() => set(f)}
+                onClick={() => { location.hash = f === "All models" ? "#/" : "#/category/" + encodeURIComponent(f.toLowerCase()); }}
               >
                 {f} {f === "All models" && <b>{models.length}</b>}
               </button>
@@ -125,7 +127,7 @@ function Gallery() {
                   </span>
                   <span>
                     <Layers3 />
-                    {m.tris.length} LODs
+                    {detail(m)}
                   </span>
                   {!!m.clips.length && (
                     <span>
@@ -180,7 +182,11 @@ function Inspector({
   const [pair, pairSet] = useState([first, first]),
     [options, set] = useState([
       initial(first),
-      { ...initial(first), lod: Math.min(2, first.tris.length - 1) },
+      {
+        ...initial(first),
+        lod: Math.min(2, first.tris.length - 1),
+        ...(study(first) && first.clips.length > 1 ? { clip: first.clips[1] } : {}),
+      },
     ]);
   const [sync, toggle] = useState(true),
     [motion, lock] = useState(true),
@@ -200,7 +206,8 @@ function Inspector({
         if (sync && patch.spin !== undefined) next.spin = patch.spin;
         if (motion && pair[0].id === pair[1].id)
           for (const k of ["clip", "speed", "playing"] as const)
-            if (k in patch) Object.assign(next, { [k]: patch[k] });
+            if (k in patch && (k !== "clip" || !study(pair[i])))
+              Object.assign(next, { [k]: patch[k] });
         return next;
       }),
     );
@@ -223,7 +230,7 @@ function Inspector({
   return (
     <>
       <div className="bar back">
-        <a href="#/">
+        <a href={study(first) ? "#/category/anatomy" : "#/"}>
           <ChevronLeft /> Gallery
         </a>
         {compare ? (
@@ -254,7 +261,7 @@ function Inspector({
                             ? { ortho: a.ortho }
                             : pair[0].id === pair[1].id
                               ? {
-                                  clip: a.clip,
+                                  ...(!study(pair[0]) ? { clip: a.clip } : {}),
                                   playing: a.playing,
                                   speed: a.speed,
                                 }
@@ -271,7 +278,7 @@ function Inspector({
           </div>
         ) : (
           <a href={"#/compare/" + first.id}>
-            <GitCompareArrows /> Compare LODs
+            <GitCompareArrows /> {study(first) ? "Compare forms" : "Compare LODs"}
           </a>
         )}
       </div>
@@ -328,7 +335,7 @@ function Inspector({
               GLB · {mb(first)}
               <Download />
             </a>
-            <a
+            {!study(first) && <a
               className="download"
               download
               href={base(first) + first.id + ".zip"}
@@ -336,7 +343,7 @@ function Inspector({
               <Layers3 />
               FBX + textures · ZIP
               <Download />
-            </a>
+            </a>}
           </div>
         </div>
       )}
@@ -459,7 +466,7 @@ function Panel({
           {!ready && <strong>{error || "Loading geometry…"}</strong>}
           <div className="float">
             <small>
-              LOD {frame.lod}
+              {study(m) ? "CLAY" : "LOD " + frame.lod}
               <span className="triangle-count"> · {fmt(m.tris[frame.lod])} TRIS</span>
             </small>
             <div className="zoom" role="group" aria-label="Zoom">
@@ -529,7 +536,11 @@ function Panel({
             >
               {o.playing ? <Pause /> : <Play />}
             </button>
-            <select
+            {study(m) ? (
+              <span className="motion-name">
+                {m.id === "lips" ? "Corner lift" : m.id === "nose" ? "Nostril flare" : "Rim pull"}
+              </span>
+            ) : <select
               aria-label="Animation"
               value={o.clip}
               onChange={(e) => edit({ clip: e.target.value, playing: true })}
@@ -539,7 +550,7 @@ function Panel({
                   {clipLabels[c] ?? label(c)}
                 </option>
               ))}
-            </select>
+            </select>}
             <input
               type="range"
               aria-label="Timeline"
@@ -583,7 +594,7 @@ function Panel({
             <small>{m.category.toUpperCase()}</small>
             <h1>{m.name}</h1>
             <div className="specs">
-              {m.tris.length} LODs ·{" "}
+              {detail(m)} ·{" "}
               {m.bones ? m.bones + (m.bones === 1 ? " bone" : " bones") + " · " : ""}
               {m.clips.length
                 ? m.clips.length + (m.clips.length === 1 ? " clip" : " clips")
@@ -591,7 +602,18 @@ function Panel({
             </div>
           </>
         )}
-        <div className="levels">
+        {study(m) ? (
+          <div className="study-forms" role="group" aria-label="Form">
+            <small>FORM</small>
+            {m.clips.map((clip) => (
+              <button key={clip} aria-pressed={o.clip === clip} onClick={() => {
+                if (o.clip === clip) return;
+                if (motion) other()?.seek(0);
+                edit({ clip });
+              }}>{label(clip)}</button>
+            ))}
+          </div>
+        ) : <div className="levels">
           {[-1, ...m.tris.keys()].map((x) => (
             <button
               key={x}
@@ -601,10 +623,10 @@ function Panel({
               {x < 0 ? "Auto" : "L" + x}
             </button>
           ))}
-        </div>
+        </div>}
         <Select
           name="Surface"
-          items={modes}
+          items={study(m) ? modes.filter((x) => !maps.includes(x)) : modes}
           value={o.mode}
           on={(mode) => edit({ mode })}
         />
@@ -635,7 +657,7 @@ function Panel({
           >
             Skeleton {o.bones ? "on" : "off"}
           </button>
-        ) : (
+        ) : study(m) ? null : (
           <label>
             Explode
             <input
@@ -717,7 +739,7 @@ function App() {
                 <h2>{x.name}</h2>
                 {x.tris.map((t, i) => (
                   <div key={i}>
-                    <small>LOD {i}</small>
+                    <small>{study(x) ? "Clay study" : "LOD " + i}</small>
                     <p>{fmt(t)} tris</p>
                     <div style={{ width: (t / x.tris[0]) * 100 + "%" }} />
                   </div>
@@ -731,7 +753,7 @@ function App() {
         ) : m ? (
           <Inspector first={m} key={m.id} />
         ) : (
-          <Gallery />
+          <Gallery category={path === "category" ? id ?? "" : ""} />
         )}
       </main>
       <footer>

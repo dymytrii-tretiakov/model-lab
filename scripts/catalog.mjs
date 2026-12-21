@@ -11,10 +11,12 @@ for (const id of fs.readdirSync(folder).sort()) {
   for (const file of fs.readdirSync(dir))
     assert(fs.lstatSync(dir + "/" + file).isFile());
   const meta = JSON.parse(fs.readFileSync(dir + "/model.json"));
+  const study = meta.format === "clay-study";
   assert.deepEqual(Object.keys(meta).sort(), [
     "category",
     "color",
     "description",
+    ...(study ? ["format"] : []),
     "front",
     "name",
   ]);
@@ -47,6 +49,14 @@ for (const id of fs.readdirSync(folder).sort()) {
   const clips = (g.animations ?? []).map((a) => a.name);
   assert(clips.every(Boolean) && new Set(clips).size === clips.length);
   const bones = new Set(g.skins?.flatMap((s) => s.joints)).size;
+  if (study) {
+    assert(meta.category === "Anatomy" && tris.length === 1 && bones === 0);
+    assert(g.meshes.length === 1 && !g.images?.length && !g.cameras?.length);
+    assert(g.nodes.length === 1 && g.meshes[0].primitives.length === 1);
+    const targets = g.meshes[0].primitives[0].targets;
+    assert(clips.length && targets?.length && g.animations.every(a =>
+      a.channels.length === 1 && a.channels[0].target.path === "weights"));
+  }
   assert(
     meta.name &&
       meta.description &&
@@ -56,7 +66,7 @@ for (const id of fs.readdirSync(folder).sort()) {
   if (!process.argv.includes("--preview")) {
     assert.deepEqual(
       fs.readdirSync(dir).sort(),
-      ["model.glb", "model.json", "preview.webp", id + ".zip"].sort(),
+      ["model.glb", "model.json", "preview.webp", ...(study ? [] : [id + ".zip"])].sort(),
     );
     assert(
       fs.readFileSync(dir + "/preview.webp").toString("ascii", 8, 12) ===
