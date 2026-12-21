@@ -321,6 +321,9 @@ footer {
   container-type: inline-size;
   height: clamp(450px, 63svh, 780px);
 }
+.stage:has(canvas[data-grounded="yes"]):before {
+  display: none;
+}
 .stage:fullscreen {
   height: 100%;
   border-radius: 0;

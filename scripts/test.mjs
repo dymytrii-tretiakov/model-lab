@@ -96,6 +96,47 @@ try {
         .selectOption(m.clips.includes("Walk") ? "Walk" : m.clips[0]);
       await p.waitForTimeout(400);
       await shot("motion");
+      if (m.id === "voqa-krv-4827") {
+        const timeline = p.getByLabel("Timeline", { exact: true });
+        const pause = p.getByRole("button", { name: "Pause", exact: true });
+        if (await pause.isVisible()) await pause.click();
+        for (const t of [0.01, 0.31, 0.66, 0.96]) {
+          const box = await timeline.boundingBox();
+          await timeline.click({ position: { x: 8 + (box.width - 16) * t, y: box.height / 2 } });
+          await timeline.evaluate(() => new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          ));
+          await p.waitForFunction(
+            (t) => Math.abs(+document.querySelector('[aria-label="Timeline"]').value - t) < .02,
+            t,
+          );
+          const fits = await p.locator(ready).evaluate((canvas) => {
+            const copy = document.createElement("canvas");
+            const w = copy.width = canvas.width, h = copy.height = canvas.height;
+            const ctx = copy.getContext("2d");
+            ctx.drawImage(canvas, 0, 0);
+            const pixels = ctx.getImageData(0, 0, w, h).data;
+            let area = 0;
+            for (let i = 3; i < pixels.length; i += 4) {
+              if (!pixels[i]) continue;
+              const x = (i >> 2) % w, y = Math.floor((i >> 2) / w);
+              if (!x || !y || x === w - 1 || y === h - 1) return false;
+              area++;
+            }
+            return area > 0.003 * w * h;
+          });
+          assert(fits, "Placement left the viewport at " + t);
+          await shot("placement-" + t);
+        }
+        const play = p.getByRole("button", { name: "Play", exact: true });
+        await play.click();
+        await play.waitFor({ state: "visible" });
+        await p.waitForTimeout(250);
+        assert(+(await timeline.inputValue()) > 0.999, "Hold final pose");
+        await play.click();
+        await p.waitForFunction(() => +document.querySelector('.player input').value < .2);
+        await p.getByRole("button", { name: "Pause", exact: true }).click();
+      }
       if (m.id === "voqa-17") {
         const timeline = p.getByLabel("Timeline", { exact: true });
         for (const frame of [56, 226, 258]) {

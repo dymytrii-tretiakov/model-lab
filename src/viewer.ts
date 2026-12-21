@@ -118,16 +118,21 @@ export function createViewer(
     dirty = true;
     applying = false;
   }
+  let orbit = [1.12, 0.41, 0.82];
+  const orbitTarget = new T.Vector3();
+  const oneShot = new Set<string>();
+  let floor: T.Mesh<T.PlaneGeometry, T.ShadowMaterial> | undefined;
   function view(name = "Orbit") {
     const dir: Record<string, number[]> = {
       Front: [0, 0, 1],
       Rear: [0, 0, -1],
       Side: [1, 0, 0],
       Top: [0, 1, 0.0001],
-      Orbit: [1.12, 0.41, 0.82],
+      Orbit: orbit,
     };
     const vec = new T.Vector3().fromArray(dir[name]).setLength(home);
-    sync({ pos: vec.toArray(), target: [0, 0, 0], zoom: 1 });
+    const target = name === "Orbit" ? orbitTarget : new T.Vector3();
+    sync({ pos: vec.add(target).toArray(), target: target.toArray(), zoom: 1 });
   }
   function resize() {
     const w = Math.max(1, el.clientWidth),
@@ -246,7 +251,15 @@ export function createViewer(
         pivot.rotation.y = (m.front * Math.PI) / 180;
         pivot.updateMatrixWorld(true);
         const bounds = new T.Box3().setFromObject(pivot, true);
-        // Optional scene bounds include the full motion in glTF coordinates.
+        // Optional staging hints are in glTF scene coordinates.
+        const { previewOrbit, previewTarget, oneShotClips } = model.userData;
+        if (
+          Array.isArray(previewOrbit) && previewOrbit.length === 3 &&
+          previewOrbit.every(Number.isFinite) && previewOrbit.some(Boolean)
+        ) orbit = previewOrbit;
+        if (Array.isArray(oneShotClips))
+          for (const name of oneShotClips)
+            if (typeof name === "string") oneShot.add(name);
         const motion = model.userData.motionBounds;
         if (Array.isArray(motion) && motion.length === 2) {
           const sweep = new T.Box3(
@@ -263,8 +276,37 @@ export function createViewer(
         const scale = 2 / Math.max(size.x, size.y, size.z);
         pivot.scale.setScalar(scale);
         pivot.position.copy(center).multiplyScalar(-scale);
+        if (
+          Array.isArray(previewTarget) && previewTarget.length === 3 &&
+          previewTarget.every(Number.isFinite)
+        ) orbitTarget.fromArray(previewTarget).applyMatrix4(pivot.matrixWorld)
+          .sub(center).multiplyScalar(scale);
+        // Only assets with a solved support plane cast shadows on the viewer floor.
+        const floorY = model.userData.shadowFloorY;
+        if (Number.isFinite(floorY)) {
+          renderer.shadowMap.enabled = true;
+          renderer.shadowMap.type = T.PCFShadowMap;
+          key.castShadow = true;
+          key.shadow.mapSize.set(1024, 1024);
+          Object.assign(key.shadow.camera, {
+            left: -1.65, right: 1.65, top: 1.65, bottom: -1.65, near: 1, far: 15,
+          });
+          key.shadow.camera.updateProjectionMatrix();
+          key.shadow.bias = -0.00003;
+          key.shadow.radius = 2.5;
+          floor = new T.Mesh(
+            new T.PlaneGeometry(10, 10),
+            new T.ShadowMaterial({ opacity: 0.24, depthWrite: false }),
+          );
+          floor.rotation.x = -Math.PI / 2;
+          floor.position.y = (floorY - center.y) * scale;
+          floor.receiveShadow = true;
+          scene.add(floor);
+          renderer.domElement.dataset.grounded = "yes";
+        }
         model.traverse((obj) => {
           if (!(obj instanceof T.Mesh)) return;
+          obj.castShadow = !!floor;
           const name =
             obj.name.match(/_LOD(\d+)/) || obj.parent?.name.match(/_LOD(\d+)/);
           if (!name) throw Error("Missing LOD label");
@@ -376,6 +418,10 @@ export function createViewer(
         o.light === "Sunset" ? 2 : 6,
         -3,
       );
+      if (floor) {
+        floor.visible = ["Material", "Clay"].includes(o.mode) && !o.bones && !o.explode;
+        key.position.set(o.light === "Sunset" ? -2 : 1.6, 7.5, -1.2);
+      }
       key.intensity = o.light === "Studio" ? 2 : 3.2;
       scene.environmentIntensity = o.light === "Sunset" ? 0.55 : 1;
       if (action?.getClip().name !== o.clip) {
@@ -384,14 +430,19 @@ export function createViewer(
         const clip = clips.find((c) => c.name === o.clip);
         if (clip) {
           action = mixer!.clipAction(clip);
+          if (oneShot.has(clip.name)) {
+            action.setLoop(T.LoopOnce, 1);
+            action.clampWhenFinished = true;
+          }
           action.reset().play();
           mixer!.update(0);
         }
       }
       report = -1;
     }
-    if (action && o.playing) {
+    if (action && o.playing && !action.paused) {
       mixer!.update(dt * o.speed);
+      if (action.paused) report = -1;
       dirty = true;
     }
     if (dirty) {
@@ -418,6 +469,7 @@ export function createViewer(
     },
     seek(t: number) {
       if (action) {
+        action.paused = false;
         action.time = t * action.getClip().duration;
         mixer!.update(0);
         dirty = true;
@@ -434,6 +486,9 @@ export function createViewer(
       mixer?.stopAllAction();
       for (const p of parts) p.obj.material = p.mat;
       release(pivot);
+      floor?.geometry.dispose();
+      floor?.material.dispose();
+      key.shadow.dispose();
       helper?.dispose();
       Object.values(modes).forEach((x) => x.dispose());
       untextured.dispose();

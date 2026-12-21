@@ -401,12 +401,12 @@ function Panel({
   o: Options;
 }) {
   const el = useRef<HTMLDivElement>(null),
-    live = useRef({ o, sync, motion }),
+    live = useRef({ o, sync, motion, update }),
     [error, fail] = useState(""),
     [frame, set] = useState({ time: 0, d: 0, lod: 0 }),
     [percent, setPercent] = useState(100),
     [ready, load] = useState(false);
-  live.current = { o, sync, motion };
+  live.current = { o, sync, motion, update };
   const other = () => refs.current[1 - i];
   useEffect(() => {
     try {
@@ -420,6 +420,8 @@ function Panel({
         (time, d, lod) => {
           set({ time, d, lod });
           load(true);
+          if (time >= 1 && live.current.o.playing)
+            live.current.update(i, { playing: false });
           if (
             i === 0 &&
             live.current.motion &&
@@ -517,7 +519,13 @@ function Panel({
           <div className="player">
             <button
               title={o.playing ? "Pause" : "Play"}
-              onClick={() => edit({ playing: !o.playing })}
+              onClick={() => {
+                if (!o.playing && frame.time >= 1) {
+                  refs.current[i]?.seek(0);
+                  if (motion) other()?.seek(0);
+                }
+                edit({ playing: !o.playing });
+              }}
             >
               {o.playing ? <Pause /> : <Play />}
             </button>
